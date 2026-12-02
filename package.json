@@ -1,0 +1,9 @@
+{
+  "name": "insulin-adjustment-support",
+  "version": "1.0.0",
+  "private": true,
+  "description": "インスリン調整支援 (完全クライアントサイド・依存パッケージなし)",
+  "scripts": {
+    "test": "node --test"
+  }
+}

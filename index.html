@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>インスリン調整支援</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="app-header">
+  <div class="header-row">
+    <h1>インスリン調整支援</h1>
+    <div class="header-actions">
+      <button type="button" id="btn-copy" class="btn">結果をコピー</button>
+      <button type="button" id="btn-reset" class="btn btn-danger">全データをリセット</button>
+    </div>
+  </div>
+  <p class="version">アルゴリズム <span id="algo-version"></span>(仕様書 <span id="spec-version"></span>)/ 入力は自動で再計算されます</p>
+  <div class="disclaimer" role="note">
+    <p><strong>本ツールは臨床的妥当性が検証済みの医療機器ではありません。</strong>医師の臨床判断を補助する参考情報です。患者データはこの画面のメモリ内でのみ処理され、保存・送信されません(再読み込み・終了で消去されます)。</p>
+    <p class="out-of-scope"><strong>対象外:</strong> 小児/妊娠/DKA・HHS/急性期の重症患者/急性感染症/絶食中/インスリンポンプ使用/混合型インスリン使用/インスリン静注管理/食事摂取量やインスリン必要量が急激に変動する患者</p>
+  </div>
+  <p class="hint clipboard-note">コピーした結果はOSのクリップボードに残ります(クリップボード履歴・端末間同期にご注意ください)。</p>
+  <div id="copy-status" class="copy-status" role="status" aria-live="polite"></div>
+  <div id="copy-fallback" class="copy-fallback" hidden>
+    <label for="copy-text">自動コピーできませんでした。下の文字を選択してコピーしてください(Ctrl+C / ⌘+C)。</label>
+    <textarea id="copy-text" rows="8" readonly autocomplete="off"></textarea>
+    <button type="button" id="btn-copy-close" class="btn">閉じる</button>
+  </div>
+</header>
+
+<main id="app">
+  <!-- 1. 患者・目標血糖設定 -->
+  <section class="card" aria-labelledby="h-patient">
+    <h2 id="h-patient">1. 患者・目標血糖設定</h2>
+    <div class="field-row">
+      <fieldset class="inline">
+        <legend>糖尿病型</legend>
+        <label><input type="radio" name="dmType" value="T1" autocomplete="off"> T1DM</label>
+        <label><input type="radio" name="dmType" value="T2" checked autocomplete="off"> T2DM</label>
+      </fieldset>
+      <fieldset class="inline">
+        <legend>目標血糖プリセット</legend>
+        <label><input type="radio" name="preset" value="adult" checked autocomplete="off"> 成人</label>
+        <label><input type="radio" name="preset" value="elderly" autocomplete="off"> 高齢者</label>
+      </fieldset>
+    </div>
+    <p class="hint">高齢者プリセット: フレイル、ADL低下、長期療養患者など、血糖管理目標を緩和する必要がある患者を想定。プリセット選択後、各時点の上限・下限を個別に編集できます。<span id="target-custom" class="badge" hidden>手動変更あり</span></p>
+    <div class="table-wrap">
+      <table class="target-table">
+        <thead><tr><th scope="col">測定時点</th><th scope="col">下限 (mg/dL)</th><th scope="col">上限 (mg/dL)</th></tr></thead>
+        <tbody id="target-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 2. 現在のインスリン投与量 -->
+  <section class="card" aria-labelledby="h-dose">
+    <h2 id="h-dose">2. 現在のインスリン投与量</h2>
+    <fieldset class="inline">
+      <legend>基礎インスリン(Basal)</legend>
+      <label><input type="radio" name="basalType" value="none" checked autocomplete="off"> なし</label>
+      <label><input type="radio" name="basalType" value="daily" autocomplete="off"> 持効型(連日投与)</label>
+      <label><input type="radio" name="basalType" value="awiqli" autocomplete="off"> アウィクリ(週1回投与)</label>
+    </fieldset>
+    <div class="grid-fields">
+      <div class="field" data-show="basal-any">
+        <label for="basal-product">製剤名(任意)</label>
+        <input type="text" id="basal-product" autocomplete="off" maxlength="40">
+      </div>
+      <div class="field" data-show="basal-daily">
+        <label for="basal-daily">持効型 投与量</label>
+        <span class="unit-input"><input type="number" id="basal-daily" min="0" step="1" inputmode="numeric" autocomplete="off"><span class="unit">U/日</span></span>
+      </div>
+      <div class="field" data-show="basal-awiqli">
+        <label for="awiqli-weekly">アウィクリ 週投与量</label>
+        <span class="unit-input"><input type="number" id="awiqli-weekly" min="0" step="10" inputmode="numeric" autocomplete="off"><span class="unit">U/週</span></span>
+        <span class="hint">10 U 刻み。週1回の投与量を入力(日量ではありません)</span>
+      </div>
+      <div class="field" data-show="basal-awiqli">
+        <label for="awiqli-day">アウィクリ 投与曜日</label>
+        <select id="awiqli-day" autocomplete="off">
+          <option value="">未選択</option>
+          <option value="0">日曜</option><option value="1">月曜</option><option value="2">火曜</option><option value="3">水曜</option>
+          <option value="4">木曜</option><option value="5">金曜</option><option value="6">土曜</option>
+        </select>
+      </div>
+      <div class="field field-wide" data-show="basal-awiqli">
+        <label class="check"><input type="checkbox" id="awiqli-initial" autocomplete="off"> 初回投与・連日Basalからの切替・初回増量期間中(維持量調整の対象外)</label>
+      </div>
+      <div class="field" data-show="basal-any">
+        <label for="days-basal">現在のBasal量に変更してからの日数</label>
+        <span class="unit-input"><input type="number" id="days-basal" min="0" step="1" inputmode="numeric" autocomplete="off"><span class="unit">日</span></span>
+      </div>
+    </div>
+
+    <h3>超速効型インスリン(Bolus)定時投与量</h3>
+    <p class="hint">未投与は 0 U。補正インスリン・スライディングスケールは含めません(本バージョンでは補正量の処方計算は行いません)。</p>
+    <div class="grid-fields">
+      <div class="field">
+        <label for="bolus-b">朝食前</label>
+        <span class="unit-input"><input type="number" id="bolus-b" min="0" step="1" inputmode="numeric" autocomplete="off"><span class="unit">U</span></span>
+      </div>
+      <div class="field">
+        <label for="bolus-l">昼食前</label>
+        <span class="unit-input"><input type="number" id="bolus-l" min="0" step="1" inputmode="numeric" autocomplete="off"><span class="unit">U</span></span>
+      </div>
+      <div class="field">
+        <label for="bolus-d">夕食前</label>
+        <span class="unit-input"><input type="number" id="bolus-d" min="0" step="1" inputmode="numeric" autocomplete="off"><span class="unit">U</span></span>
+      </div>
+      <div class="field">
+        <label for="days-bolus">現在のBolus量に変更してからの日数</label>
+        <span class="unit-input"><input type="number" id="days-bolus" min="0" step="1" inputmode="numeric" autocomplete="off"><span class="unit">日</span></span>
+      </div>
+    </div>
+
+    <h3>評価可能条件・その他</h3>
+    <div class="grid-fields">
+      <div class="field field-wide">
+        <label class="check"><input type="checkbox" id="irregular" autocomplete="off"> 測定期間中に投与量変更・投与忘れ・臨時の補正投与があった(評価精度が低下します)</label>
+      </div>
+      <div class="field">
+        <label for="isf">ISF 手動入力(任意)</label>
+        <span class="unit-input"><input type="number" id="isf" min="1" step="1" inputmode="decimal" autocomplete="off"><span class="unit">mg/dL/U</span></span>
+        <span class="hint">空欄なら推定値(1800÷TDD、未投与時 30)</span>
+      </div>
+      <div class="field" id="weight-field" hidden>
+        <label for="weight">体重(Basal 導入の参考範囲表示用)</label>
+        <span class="unit-input"><input type="number" id="weight" min="20" step="0.1" inputmode="decimal" autocomplete="off"><span class="unit">kg</span></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. 血糖4検データ -->
+  <section class="card" aria-labelledby="h-glucose">
+    <h2 id="h-glucose">3. 血糖4検データ (mg/dL)</h2>
+    <div class="field-row">
+      <div class="field">
+        <label for="eval-period">評価期間</label>
+        <select id="eval-period" autocomplete="off">
+          <option value="3">直近3日間(標準)</option>
+          <option value="7">直近7日間</option>
+          <option value="all">全入力期間</option>
+        </select>
+      </div>
+    </div>
+    <p class="hint">日付は任意(例: 2026/11/28。アウィクリの投与日評価には年を含む日付が必要)。日付省略時は上が古く下が最新。HI・LO はそのまま入力。空欄は欠測。Excel 等からの表の貼り付けに対応(日付列・見出し行は任意)。Enter / 矢印キーでセル移動。</p>
+    <div class="table-wrap">
+      <table class="glucose-grid" id="glucose-grid">
+        <thead>
+          <tr><th scope="col">#</th><th scope="col">日付</th><th scope="col">朝食前</th><th scope="col">昼食前</th><th scope="col">夕食前</th><th scope="col">眠前</th></tr>
+        </thead>
+        <tbody id="grid-body"></tbody>
+      </table>
+    </div>
+    <div class="grid-actions">
+      <button type="button" id="btn-add-row" class="btn">1日追加</button>
+      <button type="button" id="btn-remove-row" class="btn">最終行を削除</button>
+      <span id="row-count" class="hint"></span>
+    </div>
+    <div id="grid-message" class="grid-message" role="status" aria-live="polite"></div>
+  </section>
+
+  <!-- 4. 解析結果 -->
+  <section class="card" aria-labelledby="h-analysis">
+    <h2 id="h-analysis">4. 解析結果</h2>
+    <div id="errors-box"></div>
+    <div id="warnings-box"></div>
+    <p id="period-info" class="hint"></p>
+    <h3>血糖評価表</h3>
+    <div class="table-wrap">
+      <table class="result-table reflow" id="eval-table">
+        <thead><tr><th scope="col">時間帯</th><th scope="col">平均血糖</th><th scope="col">最低値</th><th scope="col">目標範囲</th><th scope="col">判定</th><th scope="col">詳細</th></tr></thead>
+        <tbody id="eval-body"></tbody>
+      </table>
+    </div>
+    <h3>血糖推移グラフ</h3>
+    <div id="chart-legend" class="chart-legend"></div>
+    <div class="chart-wrap" id="chart-wrap"></div>
+  </section>
+
+  <!-- 5. 推奨インスリン投与量 -->
+  <section class="card" aria-labelledby="h-recommend">
+    <h2 id="h-recommend">5. 推奨インスリン投与量</h2>
+    <p class="notice">推奨量はそれぞれ独立した調整候補です。すべての変更を同時に適用することを前提としていません。</p>
+    <div class="table-wrap">
+      <table class="result-table reflow" id="rec-table">
+        <thead><tr><th scope="col">インスリン</th><th scope="col">現在量</th><th scope="col">推奨量</th><th scope="col">増減量</th><th scope="col">判定</th></tr></thead>
+        <tbody id="rec-body"></tbody>
+      </table>
+    </div>
+    <div id="naive-box"></div>
+    <h3>調整候補の優先順位</h3>
+    <div id="priority-box"></div>
+  </section>
+
+  <!-- 6. 調整理由・注意事項 -->
+  <section class="card" aria-labelledby="h-reasons">
+    <h2 id="h-reasons">6. 調整理由・注意事項</h2>
+    <div id="reasons-box"></div>
+    <h3>補足情報</h3>
+    <div id="supp-box"></div>
+    <div class="table-wrap">
+      <table class="result-table reflow" id="dev-table">
+        <thead><tr><th scope="col">時間帯</th><th scope="col">逸脱量 (mg/dL)</th><th scope="col">ISFによる理論的補正量 (U)</th></tr></thead>
+        <tbody id="dev-body"></tbody>
+      </table>
+    </div>
+    <p class="hint">ISFによる理論値であり、そのまま投与する単位数ではありません。</p>
+    <div class="table-wrap">
+      <table class="result-table reflow" id="delta-table">
+        <thead><tr><th scope="col">区間</th><th scope="col">平均変動 (mg/dL)</th><th scope="col">ペア数</th></tr></thead>
+        <tbody id="delta-body"></tbody>
+      </table>
+    </div>
+    <h3>注意事項</h3>
+    <ul id="notes-list" class="notes"></ul>
+  </section>
+</main>
+
+<footer class="app-footer">
+  <p>インスリン調整支援 — 医師の判断を補助するツールです。外部通信・データ保存は行いません。</p>
+</footer>
+
+<script src="src/config.js"></script>
+<script src="src/logic/parse.js"></script>
+<script src="src/logic/days.js"></script>
+<script src="src/logic/stats.js"></script>
+<script src="src/logic/pattern.js"></script>
+<script src="src/logic/safety.js"></script>
+<script src="src/logic/dosing.js"></script>
+<script src="src/logic/engine.js"></script>
+<script src="src/logic/awiqli.js"></script>
+<script src="src/logic/naive.js"></script>
+<script src="src/logic/analyze.js"></script>
+<script src="src/logic/report.js"></script>
+<script src="src/logic/formstate.js"></script>
+<script src="src/ui/dom.js"></script>
+<script src="src/ui/chart.js"></script>
+<script src="src/ui/app.js"></script>
+</body>
+</html>
