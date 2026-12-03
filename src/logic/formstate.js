@@ -65,11 +65,29 @@
   }
 
   /**
+   * 血糖グリッドの1行 (日付・4検・記録) を正規化する
+   * @param {any} r
+   */
+  function normalizeRow(r) {
+    const ev = (r && r.events) || {};
+    const sn = ev.snack || {};
+    const snack = {};
+    config.EVENTS.SNACK_KEYS.forEach(function (k) {
+      snack[k] = sn[k] === true;
+    });
+    return {
+      date: String((r && r.date) || ''),
+      values: [0, 1, 2, 3].map(function (i) { return String((r && r.values && r.values[i]) || ''); }),
+      events: { nocturnalHypo: ev.nocturnalHypo === true, snack: snack }
+    };
+  }
+
+  /**
    * @typedef {Object} FormValues
    * @property {Object<string,string>} values  要素ID → 値
    * @property {Object<string,boolean>} checks 要素ID → チェック状態
    * @property {Object<string,string>} radios  name → 選択値
-   * @property {Array<{date:string, values:string[]}>} rows 血糖グリッド
+   * @property {Array<{date:string, values:string[], events:any}>} rows 血糖グリッド (記録を含む)
    */
 
   /**
@@ -90,9 +108,7 @@
     RADIO_FIELDS.forEach(function (p) {
       f.radios[p[0]] = String(getPath(state, p[1]) || '');
     });
-    f.rows = (state.rows || []).map(function (r) {
-      return { date: String(r.date || ''), values: [0, 1, 2, 3].map(function (i) { return String((r.values && r.values[i]) || ''); }) };
-    });
+    f.rows = (state.rows || []).map(normalizeRow);
     return f;
   }
 
@@ -115,11 +131,47 @@
     if (!s.diabetesType) s.diabetesType = config.DEFAULT_DIABETES_TYPE;
     if (!s.preset) s.preset = config.DEFAULT_PRESET;
     if (!s.basalType) s.basalType = 'none';
-    s.rows = (f.rows || []).map(function (r) {
-      return { date: String(r.date || ''), values: [0, 1, 2, 3].map(function (i) { return String((r.values && r.values[i]) || ''); }) };
-    });
+    s.rows = (f.rows || []).map(normalizeRow);
     return s;
   }
 
-  return Object.freeze({ VALUE_FIELDS, CHECK_FIELDS, RADIO_FIELDS, stateToForm, formToState });
+  /** 記録 (イベント) が1つでもオンか @param {any} ev */
+  function hasAnyEvent(ev) {
+    return !!ev && (ev.nocturnalHypo === true || config.EVENTS.SNACK_KEYS.some(function (k) { return !!(ev.snack && ev.snack[k]); }));
+  }
+
+  /**
+   * 貼り付けをグリッドの行に反映する (純粋関数)。
+   * 貼り付けで上書きされた行の記録 (前夜の低血糖・間食) はクリアする (別の日のデータに記録が残らないよう安全側に)。
+   * @param {Array<any>} rows 現在の行 (変更しない)
+   * @param {string[][]} pasted 貼り付けた表 (行×列)
+   * @param {number} startRow 開始行
+   * @param {number} startCol 開始列 (0=日付, 1〜4=血糖)
+   * @returns {{rows: Array<any>, truncated: number, pastedRows: number, clearedEventRows: number}}
+   */
+  function applyPaste(rows, pasted, startRow, startCol) {
+    const out = (rows || []).map(normalizeRow);
+    let truncated = 0;
+    let clearedEventRows = 0;
+    let pastedRows = 0;
+    (pasted || []).forEach(function (prow, i) {
+      const r = startRow + i;
+      if (r >= config.MAX_DAYS) {
+        truncated++;
+        return;
+      }
+      while (out.length <= r) out.push(normalizeRow({}));
+      prow.forEach(function (val, j) {
+        const col = startCol + j;
+        if (col === 0) out[r].date = String(val);
+        else if (col >= 1 && col <= 4) out[r].values[col - 1] = String(val);
+      });
+      if (hasAnyEvent(out[r].events)) clearedEventRows++;
+      out[r].events = normalizeRow({}).events;
+      pastedRows++;
+    });
+    return { rows: out, truncated, pastedRows, clearedEventRows };
+  }
+
+  return Object.freeze({ VALUE_FIELDS, CHECK_FIELDS, RADIO_FIELDS, stateToForm, formToState, normalizeRow, applyPaste, hasAnyEvent });
 });

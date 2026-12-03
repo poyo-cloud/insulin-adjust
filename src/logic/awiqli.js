@@ -68,7 +68,8 @@
       const d = byNum.get(k);
       const c = d ? d.cells[0] : null;
       const kind = c ? c.kind : 'none';
-      const value = c && c.kind === 'value' ? /** @type {number} */ (c.value) : null;
+      // 記録 (補食・間食) により除外された値は評価に使わない
+      const value = c && c.kind === 'value' && !(/** @type {any} */ (c).excluded) ? /** @type {number} */ (c.value) : null;
       if (kind === 'HI') hiCount++;
       cells.push({ label: d ? d.label : '(入力なし)', kind, value });
       if (value !== null) values.push(value);
@@ -154,8 +155,8 @@
     };
     // 朝食前の低血糖は評価期間・ウィンドウ外を含む全入力データで確認する
     const all = ctx.allStats[0];
-    if (all.hypoCount + all.loCount > 0) {
-      return reduce(A.DECREASE_HYPO, '朝食前に低血糖(70 mg/dL 未満または LO)があります(全入力データ)。');
+    if (all.hypoCount + all.loCount + (all.eventHypoCount || 0) > 0) {
+      return reduce(A.DECREASE_HYPO, '朝食前に低血糖(70 mg/dL 未満・LO・前夜の低血糖(補食)の記録のいずれか)があります(全入力データ)。');
     }
     if (!win.ok) {
       rec.reasons.push(win.reason);

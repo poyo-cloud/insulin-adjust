@@ -48,12 +48,26 @@
   // ------------------------------------------------------------------
   // 血糖グリッド
   // ------------------------------------------------------------------
-  /** @param {Array<{date:string, values:string[]}>} rows */
+  /**
+   * 記録 (イベント) のチェックボックス
+   * @param {number} r 行 @param {string} key 'nocturnalHypo' | 'snack.lunch' など @param {string} label @param {boolean} checked
+   */
+  function eventCheck(r, key, label, checked) {
+    const cb = el('input', { type: 'checkbox', class: 'ev', 'data-row': r, 'data-ev': key, autocomplete: 'off' });
+    /** @type {HTMLInputElement} */ (cb).checked = !!checked;
+    return el('label', { class: 'ev-check' }, [cb, label]);
+  }
+
+  /**
+   * 血糖グリッドを作成する。各日は「データ行」と、その下の「記録行」(前夜の低血糖・間食) の2行で構成する。
+   * @param {Array<{date:string, values:string[], events?:any}>} rows
+   */
   function buildGrid(rows) {
     const body = $('grid-body');
     dom.clear(body);
+    const E = config.EVENTS;
     rows.forEach(function (row, r) {
-      const tr = el('tr', null, [el('th', { scope: 'row', class: 'row-num', text: String(r + 1) })]);
+      const tr = el('tr', { class: 'data-row' }, [el('th', { scope: 'row', class: 'row-num', rowspan: '2', text: String(r + 1) })]);
       const date = el('input', { type: 'text', class: 'cell cell-date', 'data-row': r, 'data-col': 0, autocomplete: 'off', placeholder: '日付(任意)', 'aria-label': (r + 1) + '行目 日付', maxlength: '20' });
       /** @type {HTMLInputElement} */ (date).value = row.date || '';
       tr.appendChild(el('td', null, [date]));
@@ -63,21 +77,46 @@
         tr.appendChild(el('td', null, [inp]));
       }
       body.appendChild(tr);
+      const ev = formstate.normalizeRow(row).events;
+      const snackChecks = E.SNACK_KEYS.map(function (k) {
+        return eventCheck(r, 'snack.' + k, E.SNACK_LABELS[k], ev.snack[k]);
+      });
+      body.appendChild(
+        el('tr', { class: 'event-row' }, [
+          el('td', { colspan: '5' }, [
+            el('div', { class: 'ev-box', role: 'group', 'aria-label': (r + 1) + '行目の記録' }, [
+              el('span', { class: 'ev-title', text: '記録:' }),
+              eventCheck(r, 'nocturnalHypo', E.NOCTURNAL_HYPO_LABEL, ev.nocturnalHypo),
+              el('span', { class: 'ev-group' }, [el('span', { class: 'ev-sub', text: '間食:' })].concat(snackChecks))
+            ])
+          ])
+        ])
+      );
     });
     $('row-count').textContent = rows.length + ' / 最大 ' + config.MAX_DAYS + ' 日';
     /** @type {HTMLButtonElement} */ ($('btn-add-row')).disabled = rows.length >= config.MAX_DAYS;
     /** @type {HTMLButtonElement} */ ($('btn-remove-row')).disabled = rows.length <= 1;
   }
 
-  /** @returns {Array<{date:string, values:string[]}>} */
+  /** @returns {Array<{date:string, values:string[], events:any}>} */
   function readGrid() {
     const rows = [];
-    const trs = $('grid-body').querySelectorAll('tr');
-    trs.forEach(function (tr) {
+    const body = $('grid-body');
+    const trs = body.querySelectorAll('tr.data-row');
+    trs.forEach(function (tr, r) {
       const cells = tr.querySelectorAll('input.cell');
       const vals = [];
       for (let c = 1; c <= 4; c++) vals.push(/** @type {HTMLInputElement} */ (cells[c]).value);
-      rows.push({ date: /** @type {HTMLInputElement} */ (cells[0]).value, values: vals });
+      /** @param {string} key */
+      const ck = function (key) {
+        const n = /** @type {HTMLInputElement|null} */ (body.querySelector('input.ev[data-row="' + r + '"][data-ev="' + key + '"]'));
+        return !!(n && n.checked);
+      };
+      const snack = {};
+      config.EVENTS.SNACK_KEYS.forEach(function (k) {
+        snack[k] = ck('snack.' + k);
+      });
+      rows.push({ date: /** @type {HTMLInputElement} */ (cells[0]).value, values: vals, events: { nocturnalHypo: ck('nocturnalHypo'), snack: snack } });
     });
     return rows;
   }
@@ -97,7 +136,7 @@
   }
 
   function rowCount() {
-    return $('grid-body').querySelectorAll('tr').length;
+    return $('grid-body').querySelectorAll('tr.data-row').length;
   }
 
   /** 行を追加 (最大14) @returns {boolean} */
@@ -180,30 +219,20 @@
     if (parsed.hasDateColumn) startCol = 0;
     else if (parsed.columnCount >= 4) startCol = 1;
     else startCol = focusCol === 0 ? 1 : focusCol;
-    const rows = readGrid();
-    let truncated = 0;
-    parsed.rows.forEach(function (prow, i) {
-      const r = startRow + i;
-      if (r >= config.MAX_DAYS) {
-        truncated++;
-        return;
-      }
-      while (rows.length <= r) rows.push(analyzer.emptyRow());
-      prow.forEach(function (val, j) {
-        const col = startCol + j;
-        if (col === 0) rows[r].date = val;
-        else if (col >= 1 && col <= 4) rows[r].values[col - 1] = val;
-      });
-    });
-    buildGrid(rows);
+    // 貼り付けで上書きした行の記録はクリアする (formstate.applyPaste: 純粋関数でテスト済み)
+    const res = formstate.applyPaste(readGrid(), parsed.rows, startRow, startCol);
+    buildGrid(res.rows);
     setGridMessage(
-      parsed.rows.length - truncated + ' 行を貼り付けました' +
+      res.pastedRows + ' 行を貼り付けました' +
         (parsed.headerSkipped ? '(見出し行を除外)' : '') +
         (parsed.hasDateColumn ? '(日付列あり)' : '') +
-        (truncated ? '。最大 ' + config.MAX_DAYS + ' 日を超える ' + truncated + ' 行は無視しました' : '') + '。'
+        (res.truncated ? '。最大 ' + config.MAX_DAYS + ' 日を超える ' + res.truncated + ' 行は無視しました' : '') + '。' +
+        (res.clearedEventRows ? ' ' + PASTE_CLEARED_NOTICE : '')
     );
     recompute();
   }
+
+  const PASTE_CLEARED_NOTICE = '貼り付けた行の記録(補食・間食)はクリアしました。必要に応じて再度チェックしてください。';
 
   /** @param {string} msg */
   function setGridMessage(msg) {
@@ -300,7 +329,7 @@
     $('grid-body').querySelectorAll('input.cell').forEach(function (n) {
       const inp = /** @type {HTMLInputElement} */ (n);
       const col = Number(inp.getAttribute('data-col'));
-      inp.classList.remove('cell-invalid', 'cell-hilo', 'cell-hypo', 'cell-confirm');
+      inp.classList.remove('cell-invalid', 'cell-hilo', 'cell-hypo', 'cell-confirm', 'cell-excluded');
       inp.removeAttribute('aria-invalid');
       inp.removeAttribute('title');
       if (col === 0) {
@@ -402,12 +431,14 @@
         ' / <70: ' + st.hypoCount + '回 / <54: ' + st.severeHypoCount + '回' +
         (st.hiCount ? ' / HI ' + st.hiCount + '回' : '') +
         (st.loCount ? ' / LO ' + st.loCount + '回' : '') +
-        (t.allHypoCount > st.hypoCount + st.loCount ? ' / 評価期間外を含む低血糖 ' + t.allHypoCount + '回' : '');
+        (st.eventHypoCount ? ' / 前夜の低血糖(補食)記録 ' + st.eventHypoCount + '件' : '') +
+        (st.excludedCount ? ' / 除外 ' + st.excludedCount + '件(補食・間食)' : '') +
+        (t.allHypoCount > st.hypoCount + st.loCount + (st.eventHypoCount || 0) ? ' / 評価期間外を含む低血糖 ' + t.allHypoCount + '回' : '');
       evb.appendChild(
         el('tr', null, [
           el('th', { scope: 'row', 'data-label': '時間帯', text: t.label }),
           td('平均血糖', st.mean === null ? '—' : fmt(st.mean) + ' mg/dL', 'num'),
-          td('最低値', st.min === null ? '—' : fmt(st.min) + ' mg/dL', 'num'),
+          td('最低値', st.minAll === null ? '—' : report.minText(st) + ' mg/dL', st.minAllExcluded ? 'num min-excluded' : 'num'),
           td('目標範囲', t.target ? t.target.lower + '〜' + t.target.upper : '不正', 'num'),
           td('判定', el('span', { class: 'judge ' + judgmentClass(t.judgment.code) }, [judgmentSymbol(t.judgment.code) + ' ' + t.judgment.label])),
           td('詳細', detail, 'detail')
@@ -496,6 +527,20 @@
     add('推定ISF', result.isf.value === null ? '計算不能' : fmt(result.isf.value) + ' mg/dL/U(' + result.isf.source + ')');
     add('アルゴリズム', result.algorithmVersion);
     sb.appendChild(dl);
+    if (result.exclusions.length) {
+      sb.appendChild(el('h4', { text: '評価から除外した測定値(低血糖・HI/LO の確認には含めています)' }));
+      sb.appendChild(el('ul', { class: 'notes' }, result.exclusions.map(function (x) {
+        return el('li', { text: x.label + ' ' + TP[x.tp].label + ' ' + (x.kind === 'value' ? x.value + ' mg/dL' : x.kind) + ': ' + x.reasons.join('、') });
+      })));
+    }
+    // 血糖グリッド上でも除外セルを示す
+    result.exclusions.forEach(function (x) {
+      const c = cellAt(x.rowIndex, x.tp + 1);
+      if (c) {
+        c.classList.add('cell-excluded');
+        c.title = (c.title ? c.title + ' / ' : '') + '評価から除外: ' + x.reasons.join('、');
+      }
+    });
 
     const db = $('dev-body');
     dom.clear(db);
@@ -620,7 +665,7 @@
       const rows = readGrid();
       if (rows.length <= 1) return;
       const last = rows[rows.length - 1];
-      const hasContent = last.date.trim() !== '' || last.values.some(function (v) { return v.trim() !== ''; });
+      const hasContent = last.date.trim() !== '' || last.values.some(function (v) { return v.trim() !== ''; }) || last.events.nocturnalHypo || config.EVENTS.SNACK_KEYS.some(function (k) { return last.events.snack[k]; });
       if (hasContent && !root.confirm('最終行には入力があります。削除しますか?')) return;
       rows.pop();
       buildGrid(rows);

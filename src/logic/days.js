@@ -57,10 +57,14 @@
       const hasData = cells.some(function (c) {
         return c.kind === 'value' || c.kind === 'HI' || c.kind === 'LO';
       });
-      const hasAny = hasData || cells.some(function (c) {
+      const events = normalizeEvents(r.events);
+      const hasEvent = events.nocturnalHypo || config.EVENTS.SNACK_KEYS.some(function (k) {
+        return events.snack[k];
+      });
+      const hasAny = hasData || hasEvent || cells.some(function (c) {
         return c.kind === 'invalid';
       });
-      return { rowIndex: i, date, dayNum: null, yearKnown: date.status === 'ok' && date.year !== null, label: '', cells, hasData, hasAny };
+      return { rowIndex: i, date, dayNum: null, yearKnown: date.status === 'ok' && date.year !== null, label: '', cells, hasData, hasAny, events, hasEvent };
     });
 
     // データ (不正値を含む) のある最初〜最後の行を対象とする。間の空行は「全欠測の日」として保持する。
@@ -72,7 +76,7 @@
         last = i;
       }
     });
-    if (first < 0) return { days: [], dateMode: 'none', warnings, invalidCells, invalidDates, holdIncreaseReasons: [], holdAllReasons: [] };
+    if (first < 0) return { days: [], dateMode: 'none', warnings, invalidCells, invalidDates, holdIncreaseReasons: [], holdAllReasons: [], exclusions: [], nocturnalEvents: [] };
     let days = all.slice(first, last + 1);
 
     const dataRows = days.filter(function (d) {
@@ -142,7 +146,76 @@
         d.label = (i + 1) + '日目';
       }
     });
-    return { days, dateMode, warnings, invalidCells, invalidDates, holdIncreaseReasons, holdAllReasons };
+    const ex = applyEventExclusions(days, dateMode);
+    return { days, dateMode, warnings, invalidCells, invalidDates, holdIncreaseReasons, holdAllReasons, exclusions: ex.exclusions, nocturnalEvents: ex.nocturnalEvents };
+  }
+
+  /**
+   * 行の記録 (イベント) を正規化する
+   * @param {any} ev
+   * @returns {{nocturnalHypo:boolean, snack:{breakfast:boolean, lunch:boolean, dinner:boolean, night:boolean}}}
+   */
+  function normalizeEvents(ev) {
+    const e = ev || {};
+    const sn = e.snack || {};
+    return {
+      nocturnalHypo: e.nocturnalHypo === true,
+      snack: { breakfast: sn.breakfast === true, lunch: sn.lunch === true, dinner: sn.dinner === true, night: sn.night === true }
+    };
+  }
+
+  /**
+   * 2 行が「連続しないことが確実」か (両方に日付があり、暦日差が 1 でない場合のみ true)。
+   * 日付がない・片方のみ日付がある等で連続性を判断できない場合は false (= 連続の可能性あり)。
+   * 間食後の翌朝食前の除外は、連続しないことが確実な場合を除いて行う (安全側)。
+   * @param {Day} a @param {Day} b
+   */
+  function provablyNotConsecutive(a, b) {
+    const aHas = a.dayNum !== null && a.dayNum !== undefined;
+    const bHas = b.dayNum !== null && b.dayNum !== undefined;
+    return aHas && bHas && /** @type {number} */ (b.dayNum) - /** @type {number} */ (a.dayNum) !== 1;
+  }
+
+  /**
+   * 記録に基づき、評価から除外する測定値に印 (cell.excluded = 理由の配列) を付ける。
+   * 除外された値は平均・パターン・ペア数から外れるが、低血糖・LO・HI の検出には引き続き使う。
+   * @param {Day[]} days 時系列順
+   * @param {'full'|'none'|'partial'} dateMode
+   */
+  function applyEventExclusions(days, dateMode) {
+    const E = config.EVENTS;
+    /** @param {Day} d @param {number} t @param {string} reason */
+    const mark = function (d, t, reason) {
+      const c = /** @type {any} */ (d.cells[t]);
+      if (!c.excluded) c.excluded = [];
+      if (c.excluded.indexOf(reason) < 0) c.excluded.push(reason);
+    };
+    const nocturnalEvents = [];
+    days.forEach(function (d, i) {
+      if (d.events.nocturnalHypo) {
+        nocturnalEvents.push({ rowIndex: d.rowIndex, label: d.label });
+        if (E.NOCTURNAL_HYPO_EXCLUDES_OWN_FASTING) mark(d, 0, '補食の影響(' + E.NOCTURNAL_HYPO_LABEL + ')');
+      }
+      E.SNACK_KEYS.forEach(function (k) {
+        if (!d.events.snack[k]) return;
+        const reason = (k === 'night' ? '夜食' : '間食(' + E.SNACK_LABELS[k] + ')') + 'の影響(' + d.label + 'の記録)';
+        E.SNACK_EXCLUDE_SAME_DAY[k].forEach(function (t) {
+          mark(d, t, reason);
+        });
+        const next = days[i + 1];
+        if (E.SNACK_EXCLUDE_NEXT_FASTING[k] && next && !provablyNotConsecutive(d, next)) mark(next, 0, reason);
+      });
+    });
+    const exclusions = [];
+    days.forEach(function (d) {
+      d.cells.forEach(function (c, t) {
+        const cc = /** @type {any} */ (c);
+        if (cc.excluded && cc.kind !== 'empty') {
+          exclusions.push({ rowIndex: d.rowIndex, label: d.label, tp: t, kind: c.kind, value: c.kind === 'value' ? c.value : null, reasons: cc.excluded.slice() });
+        }
+      });
+    });
+    return { exclusions, nocturnalEvents };
   }
 
   /**
@@ -229,5 +302,5 @@
     return selectLastDays(days, n, dateMode);
   }
 
-  return Object.freeze({ buildDays, isConsecutive, selectEvalDays, selectLastDays, selectPostChangeDays, periodDays });
+  return Object.freeze({ buildDays, isConsecutive, provablyNotConsecutive, selectEvalDays, selectLastDays, selectPostChangeDays, periodDays });
 });

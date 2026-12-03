@@ -9,6 +9,7 @@ const analyzer = require('../src/logic/analyze.js');
  * @param {object} o
  * @param {Array<Array<string|number>>} o.days 各日の [朝食前, 昼食前, 夕食前, 眠前]
  * @param {string[]} [o.dates]
+ * @param {Array<{nocturnalHypo?:boolean, snack?:string[]}|null>} [o.events] 各行の記録 (snack: 'breakfast'|'lunch'|'dinner'|'night')
  */
 function makeInput(o) {
   const s = analyzer.createDefaultState();
@@ -36,7 +37,15 @@ function makeInput(o) {
   s.weight = o.weight !== undefined ? String(o.weight) : '';
   s.evalPeriod = o.period || '3';
   s.rows = (o.days || []).map(function (d, i) {
-    return { date: o.dates ? o.dates[i] || '' : '', values: d.map(function (v) { return v === null || v === undefined ? '' : String(v); }) };
+    const ev = analyzer.emptyEvents();
+    const e = o.events && o.events[i];
+    if (e) {
+      ev.nocturnalHypo = !!e.nocturnalHypo;
+      (e.snack || []).forEach(function (k) {
+        ev.snack[k] = true;
+      });
+    }
+    return { date: o.dates ? o.dates[i] || '' : '', values: d.map(function (v) { return v === null || v === undefined ? '' : String(v); }), events: ev };
   });
   return s;
 }

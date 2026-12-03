@@ -45,7 +45,7 @@
    * @property {string} isfOverride
    * @property {string} weight
    * @property {'3'|'7'|'all'} evalPeriod
-   * @property {Array<{date:string, values:string[]}>} rows
+   * @property {Array<{date:string, values:string[], events?:RowEvents}>} rows  events: 前夜の低血糖(補食)・間食の記録
    */
 
   /**
@@ -63,9 +63,17 @@
     return out;
   }
 
-  /** @returns {{date:string, values:string[]}} */
+  /** 行の記録 (イベント) の初期値: すべて false @returns {RowEvents} */
+  function emptyEvents() {
+    return { nocturnalHypo: false, snack: { breakfast: false, lunch: false, dinner: false, night: false } };
+  }
+
+  /**
+   * @typedef {{nocturnalHypo:boolean, snack:{breakfast:boolean, lunch:boolean, dinner:boolean, night:boolean}}} RowEvents
+   * @returns {{date:string, values:string[], events:RowEvents}}
+   */
   function emptyRow() {
-    return { date: '', values: ['', '', '', ''] };
+    return { date: '', values: ['', '', '', ''], events: emptyEvents() };
   }
 
   /**
@@ -172,6 +180,13 @@
     const allStats = TP.map(function (_, t) {
       return stats.computeTimepointStats(allDays.map(function (d) { return d.cells[t]; }), targets[t]);
     });
+    // 前夜の低血糖 (補食) の記録は朝食前 (Basal) の低血糖として数える (<54 扱いにはしない)
+    const nocturnalCount = function (days) {
+      return days.filter(function (d) { return d.events.nocturnalHypo; }).length;
+    };
+    const EVT_TP = config.EVENTS.NOCTURNAL_HYPO_ATTRIBUTED_TP;
+    tpStats[EVT_TP].eventHypoCount = nocturnalCount(evalDays);
+    allStats[EVT_TP].eventHypoCount = nocturnalCount(allDays);
     const deltas = pattern.computeDeltas(evalDays, built.dateMode);
     const dataDays = evalDays.filter(function (d) {
       return d.hasData;
@@ -185,13 +200,28 @@
 
     // ---- 安全性 ----
     const scan = safety.scanGlucose(allDays);
+    const nocturnalEvents = built.nocturnalEvents;
+    if (nocturnalEvents.length) {
+      warnings.push({
+        level: 'warning',
+        code: 'nocturnalHypoEvent',
+        message: config.EVENTS.NOCTURNAL_WARNING + '(記録: ' + nocturnalEvents.map(function (e) { return e.label; }).join('、') + ')。'
+      });
+    }
     safety.glucoseWarnings(scan, type).forEach(function (w) {
       warnings.push(w);
     });
+    if (nocturnalEvents.length && !scan.hypo.length && !scan.lo.length) {
+      warnings.push({ level: 'warning', code: 'hypoBlocksIncrease', message: '入力データ(評価期間外を含む)に低血糖(前夜の低血糖・補食の記録)があるため、通常の数値による増量提案を保留します。' });
+    }
+    if (built.exclusions.length) {
+      warnings.push({ level: 'caution', code: 'eventExclusions', message: '補食・間食の記録により ' + built.exclusions.length + ' 件の測定値を評価(平均・変動・ペア数)から除外しました。低血糖・HI/LO の確認には含めています。' });
+    }
 
     /** 全増量 (新規導入の参考表示を含む) を保留する理由 */
     const globalBlocks = [];
     if (scan.hypo.length || scan.lo.length) globalBlocks.push('入力データ(評価期間外を含む)に低血糖(70 mg/dL 未満または LO)があるため、通常の数値による増量提案を保留します。');
+    if (nocturnalEvents.length) globalBlocks.push('前夜の低血糖(補食あり)の記録があるため(' + nocturnalEvents.map(function (e) { return e.label; }).join('、') + ')、通常の数値による増量提案を保留します。');
     if (scan.hi.length) globalBlocks.push('HI があるため、通常の数値による増量提案を保留します。');
     if (built.invalidCells.length) globalBlocks.push('不正な血糖値の入力があるため、通常の数値による増量提案を保留します(入力を修正してください)。');
     if (referenceOnly) globalBlocks.push('評価期間内のデータが 1〜2 日分のみ(参考評価)のため、通常の数値による増量提案を行いません。');
@@ -271,7 +301,7 @@
         label: tp.label,
         target: tgt,
         stats: st,
-        allHypoCount: all.hypoCount + all.loCount,
+        allHypoCount: all.hypoCount + all.loCount + all.eventHypoCount,
         allSevereHypoCount: all.severeHypoCount + all.loCount,
         judgment: judge(st, tgt),
         deviation: dev === null ? null : stats.round1(dev),
@@ -279,7 +309,7 @@
       };
     });
 
-    const ctx = { type, targets, tpStats, allStats, deltas, allDays, evalDays, dateMode: built.dateMode, globalBlocks, daysSinceBasal, daysSinceBolus, referenceOnly, windowDataDays: dataDays };
+    const ctx = { type, targets, tpStats, allStats, deltas, allDays, evalDays, dateMode: built.dateMode, globalBlocks, daysSinceBasal, daysSinceBolus, referenceOnly, windowDataDays: dataDays, excludedCount: tpStats.reduce(function (a, x) { return a + x.excludedCount; }, 0) };
 
     /**
      * 現在量に変更後のデータに限定したコンテキスト (A4)。
@@ -289,11 +319,14 @@
     const windowCtx = function (since, period) {
       const n = since.status === 'ok' ? since.value : null;
       const wDays = daysMod.selectPostChangeDays(allDays, period, built.dateMode, n);
+      const wStats = TP.map(function (_, t) {
+        return stats.computeTimepointStats(wDays.map(function (d) { return d.cells[t]; }), targets[t]);
+      });
+      wStats[EVT_TP].eventHypoCount = nocturnalCount(wDays);
       return Object.assign({}, ctx, {
         evalDays: wDays,
-        tpStats: TP.map(function (_, t) {
-          return stats.computeTimepointStats(wDays.map(function (d) { return d.cells[t]; }), targets[t]);
-        }),
+        tpStats: wStats,
+        excludedCount: wStats.reduce(function (a, x) { return a + x.excludedCount; }, 0),
         deltas: pattern.computeDeltas(wDays, built.dateMode),
         windowDataDays: wDays.filter(function (d) { return d.hasData; }).length
       });
@@ -332,8 +365,8 @@
         if (targets[0] && f.mean !== null && f.mean > targets[0].upper) {
           basalRec.reasons.push('Basal は未使用で、朝食前平均血糖(' + fmt(f.mean) + ' mg/dL)が目標上限を超えています。Basal 導入の検討は個別評価としてください(自動の開始量は提示しません)。');
         }
-        if (allStats[0].hypoCount + allStats[0].loCount > 0) {
-          basalRec.reasons.push('朝食前に低血糖がありますが、Basal は未投与のため原因となるインスリンを特定できません。原因を評価してください。');
+        if (allStats[0].hypoCount + allStats[0].loCount + allStats[0].eventHypoCount > 0) {
+          basalRec.reasons.push('朝食前に低血糖(前夜の低血糖・補食の記録を含む)がありますが、Basal は未投与のため原因となるインスリンを特定できません。原因を評価してください。');
         }
       }
       recs.push(basalRec);
@@ -425,6 +458,13 @@
       });
     }
 
+    // Basal (持効型・アウィクリ) の増量提案時は常に確認を促す (医師確認済み 2026-12-03)
+    const basalRecFinal = recs.find(function (r) { return r.key === 'basal'; });
+    if (basalRecFinal && basalRecFinal.status === 'increase') {
+      notes.unshift(config.EVENTS.INCREASE_CHECK_NOTE + '。');
+      basalRecFinal.notes.push(config.EVENTS.INCREASE_CHECK_NOTE + '。');
+    }
+
     const priorities = buildPriorities(recs, notes, deltas);
 
     return {
@@ -464,7 +504,11 @@
       recommendations: recs,
       naive: naiveResult,
       priorities,
-      series: buildSeries(allDays, evalDays, built.dateMode)
+      series: buildSeries(allDays, evalDays, built.dateMode),
+      events: allDays.filter(function (d) { return d.hasEvent; }).map(function (d) {
+        return { rowIndex: d.rowIndex, label: d.label, nocturnalHypo: d.events.nocturnalHypo, snack: Object.assign({}, d.events.snack) };
+      }),
+      exclusions: built.exclusions
     };
   }
 
@@ -476,11 +520,12 @@
   function judge(st, tgt) {
     const J = config.JUDGMENT;
     if (!tgt) return { code: 'notEvaluable', label: J.notEvaluable, detail: '目標範囲が不正' };
-    if (st.n === 0 && st.hiCount === 0 && st.loCount === 0) return { code: 'notEvaluable', label: J.notEvaluable, detail: 'データなし' };
-    if (st.hypoCount > 0 || st.loCount > 0) {
+    // 低血糖 (除外値・前夜の低血糖の記録・LO を含む) は、評価用データの有無より先に判定する (除外で隠さない)
+    if (st.hypoCount > 0 || st.loCount > 0 || st.eventHypoCount > 0) {
       const severe = st.severeHypoCount > 0 || st.loCount > 0;
       return { code: 'hypo', label: J.hypo + (severe ? '(<54を含む)' : ''), severe };
     }
+    if (st.n === 0 && st.hiCount === 0) return { code: 'notEvaluable', label: J.notEvaluable, detail: st.excludedCount ? 'すべて除外(補食・間食)' : 'データなし' };
     if (st.mean !== null && st.mean < tgt.lower) return { code: 'belowTarget', label: J.belowTarget };
     if (st.hiCount > 0 || (st.max !== null && st.max >= config.SEVERE_HYPER_THRESHOLD)) return { code: 'veryHigh', label: J.veryHigh };
     if (st.mean !== null && st.mean > tgt.upper) return { code: 'high', label: J.high };
@@ -541,11 +586,11 @@
         inEval: evalSet.has(d),
         consecutiveWithPrev: i > 0 ? daysMod.isConsecutive(allDays[i - 1], d, dateMode) : false,
         cells: d.cells.map(function (c) {
-          return { kind: c.kind, value: c.kind === 'value' ? c.value : null };
+          return { kind: c.kind, value: c.kind === 'value' ? c.value : null, excluded: !!(/** @type {any} */ (c).excluded) };
         })
       };
     });
   }
 
-  return Object.freeze({ analyze, createDefaultState, getPresetTargets, emptyRow, judge });
+  return Object.freeze({ analyze, createDefaultState, getPresetTargets, emptyRow, emptyEvents, judge });
 });

@@ -5,7 +5,7 @@
  * 昼食後変動 = 夕食前 − 昼食前 (同日)
  * 夕食後変動 = 眠前 − 夕食前 (同日)
  * 夜間変動   = 翌朝食前 − 前日眠前 (連続した2日。両日とも評価期間内)
- * 欠測・HI・LO を含むペアは計算しない。
+ * 欠測・HI・LO・記録 (補食・間食) により除外された値を含むペアは計算しない。
  */
 (function (root, factory) {
   'use strict';
@@ -26,6 +26,11 @@
     { key: 'overnight', label: '夜間変動(翌朝食前−前日眠前)', fromTp: 3, toTp: 0, overnight: true }
   ]);
 
+  /** 評価に使える値か (数値かつ除外されていない) @param {any} c */
+  function usable(c) {
+    return c.kind === 'value' && !c.excluded;
+  }
+
   /**
    * @param {import('./days.js').Day[]} evalDays  評価期間の日 (時系列順)
    * @param {'full'|'none'|'partial'} dateMode
@@ -38,7 +43,7 @@
         evalDays.forEach(function (d) {
           const a = d.cells[iv.fromTp];
           const b = d.cells[iv.toTp];
-          if (a.kind === 'value' && b.kind === 'value') {
+          if (usable(a) && usable(b)) {
             pairs.push({ from: /** @type {number} */ (a.value), to: /** @type {number} */ (b.value), delta: /** @type {number} */ (b.value) - /** @type {number} */ (a.value), label: d.label });
           }
         });
@@ -49,7 +54,7 @@
           if (!daysMod.isConsecutive(d1, d2, dateMode)) continue;
           const a = d1.cells[3];
           const b = d2.cells[0];
-          if (a.kind === 'value' && b.kind === 'value') {
+          if (usable(a) && usable(b)) {
             pairs.push({ from: /** @type {number} */ (a.value), to: /** @type {number} */ (b.value), delta: /** @type {number} */ (b.value) - /** @type {number} */ (a.value), label: d1.label + '→' + d2.label });
           }
         }

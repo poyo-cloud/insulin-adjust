@@ -182,7 +182,7 @@ test('参考補正量: 逸脱量 ÷ ISF を小数第 1 位で表示', () => {
 });
 
 test('設定値: アルゴリズムバージョンと主要閾値', () => {
-  assert.equal(config.ALGORITHM_VERSION, '1.1.0');
+  assert.equal(config.ALGORITHM_VERSION, '1.2.0');
   assert.equal(config.OVERNIGHT_SINGLE_PAIR_DROP_HOLD, -50);
   assert.deepEqual({ ...config.DOSE_MAX_VALID }, { basalDaily: 300, bolus: 100, awiqliWeekly: 2000 });
   assert.equal(config.HYPO_THRESHOLD, 70);

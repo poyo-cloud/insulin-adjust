@@ -94,9 +94,19 @@ td.detail { font-size: 0.8rem; color: var(--muted); }
 .cell-invalid { border: 2px solid var(--hypo) !important; background: var(--hypo-bg) !important; }
 input.cell.cell-hypo { color: var(--hypo); font-weight: 700; background: var(--hypo-bg); }
 input.cell.cell-hilo { font-weight: 700; }
+input.cell.cell-excluded { border-style: dashed; border-color: #5b6470; color: var(--muted); }
 input.cell.cell-confirm { background: var(--hyper-bg); }
 .grid-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .grid-message { font-size: 0.85rem; color: var(--accent); min-height: 1.2em; margin-top: 4px; }
+
+/* 記録 (前夜の低血糖・間食) 行 */
+.glucose-grid tr.event-row td { padding: 0 4px 4px; border-top: none; background: #fafbfc; }
+.glucose-grid tr.data-row td { border-bottom: none; }
+.ev-box { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 0.8rem; }
+.ev-title, .ev-sub { color: var(--muted); font-weight: 600; }
+.ev-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.ev-check { display: inline-flex; align-items: center; gap: 3px; min-height: 28px; white-space: nowrap; }
+.ev-check input { margin: 0; }
 
 /* 警告 */
 .alert { border-radius: 4px; padding: 8px 12px; margin: 6px 0 10px; font-size: 0.9rem; }
@@ -148,6 +158,8 @@ input.cell.cell-confirm { background: var(--hyper-bg); }
 .pt-high { fill: var(--hyper); stroke: #8a4500; }
 .pt-veryhigh { fill: var(--hyper); stroke: #5c2e00; stroke-width: 2; }
 .pt-unknown { fill: var(--na); stroke: #444; }
+.pt-excluded { fill: #fff; stroke: #5b6470; stroke-width: 1.6; stroke-dasharray: 2 2; }
+.excluded-ring { fill: none; stroke: #5b6470; stroke-width: 1.2; stroke-dasharray: 2 2; }
 .hilo { font-size: 11px; font-weight: 700; }
 .hilo.hi { fill: var(--hyper); }
 .hilo.lo { fill: var(--hypo); }
@@ -202,3 +214,6 @@ input.cell.cell-confirm { background: var(--hyper-bg); }
   .header-actions, .grid-actions, .copy-fallback { display: none; }
   body { background: #fff; }
 }
+
+/* 最低値が評価除外値に由来する場合 (低血糖を隠さないため表示) */
+td.min-excluded { font-weight: 700; }

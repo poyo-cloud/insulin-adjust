@@ -70,11 +70,21 @@
    * @param {{lower:number, upper:number}|null} target  無効な場合 null
    */
   function computeTimepointStats(cells, target) {
+    // 評価用の値: 記録 (補食・間食) により除外された値を含めない
     const values = cells.filter(function (c) {
+      return c.kind === 'value' && !(/** @type {any} */ (c).excluded);
+    }).map(function (c) {
+      return /** @type {number} */ (c.value);
+    });
+    // 低血糖・HI/LO の検出: 除外された値も含める (低血糖を見逃さないため)
+    const allValues = cells.filter(function (c) {
       return c.kind === 'value';
     }).map(function (c) {
       return /** @type {number} */ (c.value);
     });
+    const excludedCount = cells.filter(function (c) {
+      return c.kind !== 'empty' && !!(/** @type {any} */ (c).excluded);
+    }).length;
     const n = values.length;
     const hiCount = cells.filter(function (c) {
       return c.kind === 'HI';
@@ -93,16 +103,21 @@
       n,
       mean: mean(values),
       median: median(values),
-      min: n ? Math.min.apply(null, values) : null,
+      min: n ? Math.min.apply(null, values) : null, // 判定用 (除外値を含まない)
+      // 表示用の最低値: 除外値を含む全数値の最低値 (低血糖を隠さないため)
+      minAll: allValues.length ? Math.min.apply(null, allValues) : null,
+      minAllExcluded: allValues.length > 0 && (n === 0 || Math.min.apply(null, allValues) < Math.min.apply(null, values)),
       max: n ? Math.max.apply(null, values) : null,
       sd: sd(values),
       inRangePercent: inRange,
-      hypoCount: values.filter(function (v) {
+      hypoCount: allValues.filter(function (v) {
         return v < config.HYPO_THRESHOLD;
       }).length,
-      severeHypoCount: values.filter(function (v) {
+      severeHypoCount: allValues.filter(function (v) {
         return v < config.SEVERE_HYPO_THRESHOLD;
       }).length,
+      excludedCount,
+      eventHypoCount: 0,
       hiCount,
       loCount
     };

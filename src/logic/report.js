@@ -35,6 +35,15 @@
   }
 
   /**
+   * 表示用の最低値 (除外値を含む)。除外値由来なら「(除外値)」を付ける。
+   * @param {any} st computeTimepointStats の結果
+   */
+  function minText(st) {
+    if (st.minAll === null || st.minAll === undefined) return '—';
+    return fmt(st.minAll) + (st.minAllExcluded ? '(除外値)' : '');
+  }
+
+  /**
    * @param {any} result analyze() の戻り値
    * @returns {string}
    */
@@ -58,12 +67,31 @@
         L.push('・' + tag + ' ' + w.message);
       });
     }
+    if (result.events && result.events.length) {
+      L.push('');
+      L.push('■ 記録(前夜の低血糖・間食)');
+      result.events.forEach(function (e) {
+        const items = [];
+        if (e.nocturnalHypo) items.push(config.EVENTS.NOCTURNAL_HYPO_LABEL);
+        const sn = config.EVENTS.SNACK_KEYS.filter(function (k) { return e.snack[k]; }).map(function (k) { return config.EVENTS.SNACK_LABELS[k]; });
+        if (sn.length) items.push('間食: ' + sn.join('・'));
+        L.push('・' + e.label + ': ' + items.join(' / '));
+      });
+    }
+    if (result.exclusions && result.exclusions.length) {
+      L.push('');
+      L.push('■ 評価から除外した測定値(低血糖・HI/LO の確認には含む)');
+      result.exclusions.forEach(function (x) {
+        L.push('・' + x.label + ' ' + config.TIMEPOINTS[x.tp].label + ' ' + (x.kind === 'value' ? x.value + ' mg/dL' : x.kind) + ': ' + x.reasons.join('、'));
+      });
+    }
     L.push('');
     L.push('■ 血糖評価(' + result.meta.evalPeriodLabel + ')');
     result.timepoints.forEach(function (t) {
       L.push(
-        '・' + t.label + ': 平均 ' + fmt(t.stats.mean) + ' / 最低 ' + fmt(t.stats.min) + ' mg/dL(n=' + t.stats.n + ')' +
-          ' 目標 ' + (t.target ? t.target.lower + '〜' + t.target.upper : '不正') + ' → ' + t.judgment.label
+        '・' + t.label + ': 平均 ' + fmt(t.stats.mean) + ' / 最低 ' + minText(t.stats) + ' mg/dL(n=' + t.stats.n + ')' +
+          ' 目標 ' + (t.target ? t.target.lower + '〜' + t.target.upper : '不正') + ' → ' + t.judgment.label +
+          (t.stats.excludedCount ? '(除外 ' + t.stats.excludedCount + '件)' : '')
       );
     });
     L.push('');
@@ -118,5 +146,5 @@
     return L.join('\n');
   }
 
-  return Object.freeze({ toPlainText, proposedText, changeText, currentText });
+  return Object.freeze({ toPlainText, proposedText, changeText, currentText, minText });
 });

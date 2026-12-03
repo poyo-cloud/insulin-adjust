@@ -101,14 +101,16 @@
     const ev = ctx.tpStats[t];
     const tgt = ctx.targets[t];
     const label = TP[t].label;
-    const hypo = all.hypoCount + all.loCount;
+    const eventHypo = all.eventHypoCount || 0; // 前夜の低血糖 (補食) の記録 (朝食前に帰属、<54 扱いにはしない)
+    const hypo = all.hypoCount + all.loCount + eventHypo;
     const severe = all.severeHypoCount + all.loCount;
+    const evText = eventHypo ? '(前夜の低血糖・補食の記録 ' + eventHypo + '件を含む)' : '';
     if (severe > 0 || hypo >= config.REPEATED_HYPO_COUNT) {
-      const what = severe > 0 ? '54 mg/dL 未満の低血糖' + (all.loCount ? '(LO を含む)' : '') : '反復する低血糖(' + hypo + '回)';
+      const what = severe > 0 ? '54 mg/dL 未満の低血糖' + (all.loCount ? '(LO を含む)' : '') : '反復する低血糖(' + hypo + '回' + evText + ')';
       return { percent: config.REDUCTION_SEVERE_PERCENT, reference: true, kind: 'severe', reason: label + 'に' + what + 'があります。' + config.REDUCTION_SEVERE_PERCENT + '%減量を参考提示します。個別評価を優先してください。' };
     }
     if (hypo >= 1) {
-      return { percent: config.REDUCTION_STANDARD_PERCENT, reference: false, kind: 'hypo', reason: label + 'に 70 mg/dL 未満の低血糖があります。' + config.REDUCTION_STANDARD_PERCENT + '%減量を検討してください。' };
+      return { percent: config.REDUCTION_STANDARD_PERCENT, reference: false, kind: 'hypo', reason: (eventHypo ? '前夜の低血糖(補食あり)の記録があります(朝食前・Basal に帰属)。' : label + 'に 70 mg/dL 未満の低血糖があります。') + config.REDUCTION_STANDARD_PERCENT + '%減量を検討してください。' };
     }
     if (tgt && ev.mean !== null && ev.mean < tgt.lower) {
       return { percent: config.REDUCTION_STANDARD_PERCENT, reference: false, kind: 'below', reason: label + 'の平均血糖(' + fmt(ev.mean) + ' mg/dL)が目標下限(' + tgt.lower + ')未満です。' + config.REDUCTION_STANDARD_PERCENT + '%減量を候補とします。' };
@@ -132,7 +134,7 @@
     const on = ctx.deltas[3];
     const out = [];
     if (on.n < config.MIN_PAIRS_FOR_PROPOSAL) {
-      out.push('夜間変動の評価に必要なペア(連続した日の眠前→翌朝食前)が ' + on.n + ' 組で 2 組未満のため、データ不足として数値による' + group + '増量提案を保留します。');
+      out.push('夜間変動の評価に必要なペア(連続した日の眠前→翌朝食前)が ' + on.n + ' 組で 2 組未満のため、データ不足として数値による' + group + '増量提案を保留します' + exNote(ctx) + '。');
       return out;
     }
     if (on.mean <= config.NOCTURNAL_DROP_THRESHOLD) {
@@ -147,6 +149,11 @@
       rec.priorityTag = 'overnightDrop';
     }
     return out;
+  }
+
+  /** 記録による除外がデータ不足に関係し得る場合の注記 @param {any} ctx */
+  function exNote(ctx) {
+    return ctx.excludedCount ? '(補食・間食の記録により評価から除外した測定値があります)' : '';
   }
 
   /**
@@ -207,7 +214,7 @@
       return setStatus(rec, 'hold');
     }
     if (ev.n === 0) {
-      rec.reasons.push('評価データ(評価期間内かつ現在量に変更後)に朝食前の有効な血糖値がないため評価できません。');
+      rec.reasons.push('評価データ(評価期間内かつ現在量に変更後)に朝食前の有効な血糖値がないため評価できません' + exNote(ctx) + '。');
       return setStatus(rec, 'notEvaluable');
     }
     if (ev.mean <= tgt.upper) {
@@ -216,7 +223,7 @@
     }
     rec.reasons.push('朝食前平均血糖(' + fmt(ev.mean) + ' mg/dL)が目標上限(' + tgt.upper + ')を超えています。');
     const blocks = ctx.globalBlocks.slice();
-    if (ev.n < config.MIN_VALUES_FOR_INCREASE) blocks.push('評価期間内の朝食前血糖が ' + ev.n + ' 件のみで、数値提案に必要な件数(' + config.MIN_VALUES_FOR_INCREASE + '件以上)を満たしません。');
+    if (ev.n < config.MIN_VALUES_FOR_INCREASE) blocks.push('評価期間内の朝食前血糖が ' + ev.n + ' 件のみで、数値提案に必要な件数(' + config.MIN_VALUES_FOR_INCREASE + '件以上)を満たしません' + exNote(ctx) + '。');
     const on = ctx.deltas[3];
     overnightBlocks(ctx, rec, ' Basal ').forEach(function (b) {
       blocks.push(b);
@@ -268,7 +275,7 @@
     const preL = TP[meta.pre].label;
     const nextL = TP[meta.next].label;
     if (d.n < config.MIN_PAIRS_FOR_PROPOSAL) {
-      return { candidate: false, reasons: ['評価に必要な血糖ペア(同日の' + preL + 'と' + nextL + ')が ' + d.n + ' 組で 2 組未満のため、' + meta.label + 'の数値提案を保留します。'] };
+      return { candidate: false, reasons: ['評価に必要な血糖ペア(同日の' + preL + 'と' + nextL + ')が ' + d.n + ' 組で 2 組未満のため、データ不足として' + meta.label + 'の数値提案を保留します' + exNote(ctx) + '。'] };
     }
     if (d.meanTo <= tNext.upper) {
       return { candidate: false, reasons: ['ペアが揃った日の' + nextL + '平均(' + fmt(d.meanTo) + ' mg/dL)は目標上限以下のため、増量候補としません。'] };
@@ -337,7 +344,7 @@
       return setStatus(rec, 'hold');
     }
     if (evNext.n === 0) {
-      rec.reasons.push('評価データ(評価期間内かつ現在量に変更後)に' + nextL + 'の有効な血糖値がないため評価できません。');
+      rec.reasons.push('評価データ(評価期間内かつ現在量に変更後)に' + nextL + 'の有効な血糖値がないため評価できません' + exNote(ctx) + '。');
       return setStatus(rec, 'notEvaluable');
     }
     if (evNext.mean <= tNext.upper) {
@@ -351,7 +358,7 @@
     });
     if (!pat.candidate) return setStatus(rec, 'hold');
     const blocks = ctx.globalBlocks.slice();
-    if (evNext.n < config.MIN_VALUES_FOR_INCREASE) blocks.push('評価期間内の' + nextL + '血糖が ' + evNext.n + ' 件のみのため、数値提案を保留します。');
+    if (evNext.n < config.MIN_VALUES_FOR_INCREASE) blocks.push('評価期間内の' + nextL + '血糖が ' + evNext.n + ' 件のみのため、数値提案を保留します' + exNote(ctx) + '。');
     const ib = intervalBlock(ctx.daysSinceBolus, config.ADJUSTMENT_INTERVAL_DAYS.bolus, 'Bolus');
     if (ib) blocks.push(ib);
     const wb = windowDaysBlock(ctx, 'Bolus');

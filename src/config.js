@@ -21,7 +21,7 @@
   'use strict';
 
   /** アルゴリズムのバージョン [APP] */
-  const ALGORITHM_VERSION = '1.1.0';
+  const ALGORITHM_VERSION = '1.2.0';
   /** 準拠する仕様書のバージョン */
   const SPEC_VERSION = 'v1.0';
 
@@ -173,6 +173,38 @@
   const BOLUS_START_FIXED_UNITS = 4;
   const BOLUS_START_BASAL_PERCENT = 10;
 
+  /**
+   * 記録 (イベント) による評価からの除外 [APP] 医師確認済み 2026-12-03
+   *
+   * 前夜の低血糖 (補食あり) の記録 (行 d に付ける。前日眠前〜当日朝食前の夜間):
+   *  - 全入力データで低血糖 (<70 相当。値がないため <54 扱いにはしない) として数え、すべての増量提案を保留する
+   *  - Basal (朝食前の時点) に帰属し、朝食前の低血糖と合わせて「反復する低血糖」(2回以上 → 20%) を判定する
+   *  - 当日の朝食前値と、それで終わる夜間ペア (前日眠前→当日朝食前) を評価から除外する (補食の影響)
+   * 間食・夜食の記録 (行 d): 間食後の最初の測定から翌朝食前までを評価から除外する
+   *  - 翌日 = 次の行が days.js の規則で連続日と判断できる場合のみ
+   *  - 除外した値も低血糖 (<70・LO) と HI の検出には使う
+   * キー: 時点インデックス 0=朝食前 1=昼食前 2=夕食前 3=眠前
+   */
+  const EVENTS = Object.freeze({
+    SNACK_KEYS: Object.freeze(['breakfast', 'lunch', 'dinner', 'night']),
+    SNACK_LABELS: Object.freeze({ breakfast: '朝食後', lunch: '昼食後', dinner: '夕食後', night: '夜食' }),
+    SNACK_EXCLUDE_SAME_DAY: Object.freeze({
+      breakfast: Object.freeze([1, 2, 3]),
+      lunch: Object.freeze([2, 3]),
+      dinner: Object.freeze([3]),
+      night: Object.freeze([])
+    }),
+    SNACK_EXCLUDE_NEXT_FASTING: Object.freeze({ breakfast: true, lunch: true, dinner: true, night: true }),
+    NOCTURNAL_HYPO_LABEL: '前夜に低血糖あり(補食した)',
+    NOCTURNAL_HYPO_EXCLUDES_OWN_FASTING: true,
+    NOCTURNAL_HYPO_COUNTS_AS_HYPO: true,
+    NOCTURNAL_HYPO_COUNTS_AS_SEVERE: false,
+    NOCTURNAL_HYPO_ATTRIBUTED_TP: 0,
+    NOCTURNAL_WARNING: '前夜の低血糖と補食の記録があります。翌朝の高値は補食の影響の可能性があり、増量の根拠にしません',
+    INCREASE_CHECK_NOTE: '夜間低血糖・補食・夜食の有無を確認してください(血糖4検のみでは判別できません)',
+    EXCLUDED_LEGEND: '除外(補食・間食)'
+  });
+
   /** 状態コード (表示ラベル) */
   const STATUS = Object.freeze({
     maintain: '維持',
@@ -239,6 +271,7 @@
     NAIVE_BASAL_START_PER_KG,
     BOLUS_START_FIXED_UNITS,
     BOLUS_START_BASAL_PERCENT,
+    EVENTS,
     STATUS,
     JUDGMENT,
     WEEKDAYS

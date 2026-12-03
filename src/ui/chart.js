@@ -48,6 +48,8 @@
       shape = dom.svg('path', { d: 'M' + x + ' ' + (y - s) + ' L' + (x + s) + ' ' + y + ' L' + x + ' ' + (y + s) + ' L' + (x - s) + ' ' + y + ' Z', class: 'pt pt-veryhigh' });
     } else if (cls === 'below') {
       shape = dom.svg('circle', { cx: x, cy: y, r: 4.5, class: 'pt pt-below' });
+    } else if (cls === 'excluded') {
+      shape = dom.svg('circle', { cx: x, cy: y, r: 5, class: 'pt pt-excluded' });
     } else if (cls === 'ok') {
       shape = dom.svg('circle', { cx: x, cy: y, r: 4.5, class: 'pt pt-ok' });
     } else {
@@ -69,6 +71,7 @@
       ['ok', '適正 ●'],
       ['high', '高値 ■'],
       ['veryhigh', '著明な高値(≥300)◆'],
+      ['excluded', config.EVENTS.EXCLUDED_LEGEND + ' ◌(低血糖は▼のまま点線の輪)'],
       ['band', '目標範囲(背景)'],
       ['outeval', '評価期間外(淡色)']
     ];
@@ -179,8 +182,8 @@
     series.forEach(function (d, di) {
       d.cells.forEach(function (c, t) {
         const idx = di * 4 + t;
-        if (c.kind !== 'value') {
-          prev = null;
+        if (c.kind !== 'value' || c.excluded) {
+          prev = null; // 欠測・HI/LO・除外値は線で結ばない
           return;
         }
         const cur = { idx, x: xOf(idx), y: yOf(c.value) };
@@ -196,9 +199,13 @@
         const x = xOf(idx);
         const label = d.label + ' ' + config.TIMEPOINTS[t].label + ' ';
         if (c.kind === 'value') {
-          const cls = classify(c.value, targets[t]);
-          const m = marker(cls, x, yOf(c.value), label + c.value + ' mg/dL');
+          const base = classify(c.value, targets[t]);
+          // 除外値: 白抜きの点線マーカー。ただし低血糖は強調 (▼) を保ち、点線の輪を重ねる
+          const cls = c.excluded && base !== 'hypo' ? 'excluded' : base;
+          const title = label + c.value + ' mg/dL' + (c.excluded ? '(' + config.EVENTS.EXCLUDED_LEGEND + ')' : '');
+          const m = marker(cls, x, yOf(c.value), title);
           if (!d.inEval) m.setAttribute('class', m.getAttribute('class') + ' out-eval');
+          if (c.excluded && base === 'hypo') svgEl.appendChild(dom.svg('circle', { cx: x, cy: yOf(c.value), r: 9, class: 'excluded-ring' }));
           svgEl.appendChild(m);
         } else if (c.kind === 'HI' || c.kind === 'LO') {
           const y = c.kind === 'HI' ? PAD_T + 10 : PAD_T + PLOT_H - 4;
